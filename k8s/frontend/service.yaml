@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: tasky-frontend-svc
+  namespace: tasky
+spec:
+  selector:
+    app: tasky-frontend
+  ports:
+    - port: 3000
+      targetPort: 3000
+      nodePort: 30300
+  type: NodePort
