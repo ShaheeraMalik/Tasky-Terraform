@@ -1,0 +1,5 @@
+aws_region     = "eu-north-1"
+environment    = "tasky"
+instance_type  = "t3.micro"
+ssh_allowed_ip = "59.103.246.24"
+ami_id         = "ami-0e7f8ba214b6040ac"
