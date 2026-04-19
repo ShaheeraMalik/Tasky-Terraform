@@ -1,8 +1,25 @@
-# Tasky
+# Tasky — AWS Infrastructure + Kubernetes
 
-A simple task manager built with Next.js, Node.js, and MongoDB — containerized with Docker and deployed on Kubernetes.
+**Assignment 3 | Software Reengineering | 8th Semester**
 
-## Tools & Technologies
+| Detail | Info |
+|--------|------|
+| Student | Shaheera Imtiaz |
+| Roll No | 22F-3699 |
+| Repo | Tasky-Terraform |
+
+---
+
+## Overview
+
+Tasky is a simple task manager (Next.js + Node.js + MongoDB). This repo contains:
+- Original app with Docker and Kubernetes manifests (from Assignment 2)
+- Complete AWS infrastructure provisioned via **Terraform** (Assignment 3)
+- Custom AMI built with **Packer**
+
+---
+
+## Tech Stack
 
 | Layer | Technology |
 |-------|-----------|
@@ -11,165 +28,167 @@ A simple task manager built with Next.js, Node.js, and MongoDB — containerized
 | Database | MongoDB 7, Mongoose |
 | Containerization | Docker, Docker Compose |
 | Orchestration | Kubernetes (minikube) |
+| Cloud Infrastructure | AWS (eu-north-1) |
+| IaC | Terraform >= 1.5.0 |
+| AMI Builder | Packer >= 1.9.0 |
 
-## Application Architecture
-
-```
-Browser
-  │
-  └── Frontend (Next.js) :3000
-        │  API proxy route (/api/*)
-        └── Backend (Express) :5000
-              │
-              └── MongoDB :27017
-```
-
-The frontend proxies all API calls server-side to the backend using the `BACKEND_URL` environment variable, so the same image works in both Docker Compose and Kubernetes without rebuilding.
+---
 
 ## Project Structure
 
 ```
-Tasky/
-├── backend/
-│   ├── models/Task.js          # Mongoose schema
-│   ├── routes/tasks.js         # CRUD routes
-│   ├── server.js               # Express entry point
-│   ├── Dockerfile
-│   └── .env.example
-├── frontend/
-│   ├── app/
-│   │   ├── api/[...path]/
-│   │   │   └── route.ts        # Backend proxy route
-│   │   ├── page.tsx            # Main UI
-│   │   ├── layout.tsx
-│   │   └── globals.css
-│   ├── next.config.ts
-│   └── Dockerfile
-├── k8s/
-│   ├── namespace.yaml
-│   ├── configmap.yaml
-│   ├── mongo/
-│   │   ├── pv.yaml
-│   │   ├── pvc.yaml
-│   │   ├── deployment.yaml
-│   │   └── service.yaml
-│   ├── backend/
-│   │   ├── deployment.yaml
-│   │   ├── service.yaml
-│   │   └── hpa.yaml
-│   └── frontend/
-│       ├── deployment.yaml
-│       ├── service.yaml
-│       └── hpa.yaml
+Assignment#3/
+├── terraform/                  # All AWS infrastructure (Terraform)
+│   ├── main.tf                 # VPC, security, compute modules + key pair
+│   ├── providers.tf            # Provider versions
+│   ├── variables.tf            # Input variables with validation
+│   ├── terraform.tfvars        # Variable values (region, IP, instance type)
+│   ├── outputs.tf              # VPC ID, IPs, ALB DNS, bucket name
+│   ├── s3.tf                   # S3 bucket, DynamoDB, IAM role (Task 3)
+│   ├── asg.tf                  # Launch template, ASG, CloudWatch alarms (Task 4)
+│   ├── alb.tf                  # ALB, target group, listener (Task 5)
+│   ├── backend.tf              # S3 remote backend config (Task 3)
+│   ├── scripts/
+│   │   ├── web_user_data.sh    # Nginx + instance ID for EC2
+│   │   └── asg_user_data.sh    # Nginx + stress-ng for ASG
+│   └── modules/
+│       ├── vpc/                # Task 1+6: VPC, subnets, IGW, NAT, routes
+│       ├── security/           # Task 2+6: ALB SG, web SG, DB SG
+│       └── compute/            # Task 2+6: EC2 with instance_type validation
+├── packer/
+│   └── build.pkr.hcl           # Custom AMI with Nginx pre-installed (Task 6)
+├── backend/                    # Node.js Express API
+├── frontend/                   # Next.js frontend
+├── k8s/                        # Kubernetes manifests
 └── docker-compose.yml
 ```
 
-## Docker
+---
 
-### Build images
+## AWS Infrastructure (Terraform)
+
+### Tasks Implemented
+
+| Task | Description | Marks |
+|------|-------------|-------|
+| 1 | Custom VPC, 2 public + 2 private subnets, IGW, NAT Gateway, route tables | 20 |
+| 2 | Security groups (ALB/web/DB), EC2 instances, SSH key pair, bastion pattern | 20 |
+| 3 | S3 bucket (versioned, encrypted), DynamoDB state lock, S3 remote backend | 10 |
+| 4 | Launch template, ASG (min 1, max 3), CloudWatch alarms, stress-ng scaling | 20 |
+| 5 | ALB, target group with health checks, listener, ASG attachment | 20 |
+| 6 | Terraform modules (vpc/security/compute), Packer custom AMI | 10 |
+
+### Prerequisites
+
+- [Terraform >= 1.5.0](https://developer.hashicorp.com/terraform/install)
+- [Packer >= 1.9.0](https://developer.hashicorp.com/packer/install)
+- AWS CLI configured: `aws configure` (region: `eu-north-1`)
+
+### Deploy
 
 ```bash
-docker build -t tasky-backend:latest ./backend
-docker build -t tasky-frontend:latest ./frontend
+cd terraform
+
+# Initialize providers and modules
+terraform init
+
+# Preview changes
+terraform plan
+
+# Apply all 41 resources
+terraform apply
 ```
 
-### Run individually
+### Migrate state to S3 (Task 3)
 
 ```bash
-# MongoDB
-docker run -d -p 27017:27017 mongo:7
+# 1. Get bucket name
+terraform output s3_bucket_name
 
-# Backend
-docker run -d -p 5000:5000 \
-  -e MONGO_URI=mongodb://host.docker.internal:27017/tasky \
-  tasky-backend:latest
+# 2. Edit backend.tf — uncomment backend block, paste bucket name
 
-# Frontend
-docker run -d -p 3000:3000 \
-  -e BACKEND_URL=http://host.docker.internal:5000 \
-  tasky-frontend:latest
+# 3. Migrate
+terraform init -migrate-state
 ```
 
-## Docker Compose
-
-Starts all three services on a shared network with a persistent volume for MongoDB.
+### Validate instance_type input validation
 
 ```bash
-# Start
+# Produces validation error — proves Task 2 validation works
+terraform plan -var="instance_type=t2.large"
+```
+
+### Destroy all resources
+
+```bash
+terraform destroy
+```
+
+---
+
+## Packer — Custom AMI (Task 6)
+
+```bash
+cd packer
+packer init build.pkr.hcl
+packer build build.pkr.hcl
+```
+
+Builds Ubuntu 22.04 AMI with Nginx pre-installed in `eu-north-1`.
+Update `ami_id` in `terraform.tfvars` with the output AMI ID, then re-apply Terraform.
+
+---
+
+## SSH Bastion Pattern (Task 2)
+
+```bash
+# Copy key to web server
+scp -i tasky-key.pem tasky-key.pem ubuntu@<web_public_ip>:/home/ubuntu/tasky-key.pem
+
+# SSH to public web server
+ssh -i tasky-key.pem ubuntu@<web_public_ip>
+
+# From web server, SSH to private DB server
+ssh -i ~/tasky-key.pem ubuntu@<db_private_ip>
+```
+
+---
+
+## ASG Stress Test (Task 4)
+
+```bash
+# SSH into ASG instance
+ssh -i tasky-key.pem ubuntu@<asg_instance_ip>
+
+# Spike CPU above 60% for 5 minutes — triggers scale-out alarm
+stress-ng --cpu 0 --timeout 300s
+```
+
+Monitor: **CloudWatch → Alarms** and **EC2 → Auto Scaling Groups → tasky-asg → Activity**
+
+---
+
+## Original App — Docker Compose
+
+```bash
 docker compose up -d
-
-# Stop
-docker compose down
 ```
 
-| Service | Host Port |
-|---------|-----------|
+| Service | URL |
+|---------|-----|
 | Frontend | http://localhost:3000 |
 | Backend | http://localhost:5000 |
 | MongoDB | localhost:27017 |
 
-## Kubernetes Deployment
-
-### Prerequisites
+## Original App — Kubernetes
 
 ```bash
 minikube start
 minikube addons enable metrics-server
-```
-
-### Load local images into minikube
-
-```bash
-minikube image load tasky-backend:latest
-minikube image load tasky-frontend:latest
-```
-
-### Apply manifests
-
-```bash
 kubectl apply -f k8s/namespace.yaml
 kubectl apply -f k8s/configmap.yaml
 kubectl apply -f k8s/mongo/
 kubectl apply -f k8s/backend/
 kubectl apply -f k8s/frontend/
-```
-
-### Verify
-
-```bash
-kubectl get pods -n tasky
-kubectl get svc -n tasky
-```
-
-### Access the app
-
-```bash
 minikube service tasky-frontend-svc -n tasky --url
-```
-
-## Persistent Storage
-
-MongoDB data is stored on a `PersistentVolume` backed by a host path (`/data/tasky-mongo`), claimed via a `PersistentVolumeClaim`. Data survives pod restarts.
-
-```bash
-kubectl get pv
-kubectl get pvc -n tasky
-```
-
-## Scaling (HPA)
-
-Both frontend and backend have a `HorizontalPodAutoscaler` configured:
-
-| Setting | Value |
-|---------|-------|
-| Min replicas | 2 |
-| Max replicas | 5 |
-| CPU target | 70% |
-
-```bash
-# View HPA status
-kubectl get hpa -n tasky
-
-# Watch scaling in real time
-kubectl get hpa -n tasky -w
 ```
